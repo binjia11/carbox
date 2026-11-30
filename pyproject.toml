@@ -7,7 +7,7 @@ name = "carbox"
 version = "0.2.0"
 description = "Carbox: JAX-accelerated astrochemical kinetic reaction network simulator."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 authors = [
   { name = "Carbox developers" },
@@ -22,10 +22,14 @@ classifiers = [
 ]
 
 dependencies = [
-  "jax>=0.4.20",
-  "jaxlib>=0.4.20",
-  "equinox>=0.11.0",
-  "diffrax>=0.4.0",
+  # Lower bounds only. The exact versions that were tested are pinned in
+  # requirements/ (jax-stack.txt, cuda13.txt, mac-intel-cpu.txt).
+  "jax>=0.4.38",
+  "jaxlib>=0.4.38",
+  "equinox>=0.13.0",
+  "diffrax>=0.7.0",
+  "lineax>=0.0.8",
+  "optimistix>=0.1.0",
   "numpy>=1.24.0",
   "scipy>=1.10.0",
   "pandas>=2.0.0",
@@ -35,6 +39,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# NVIDIA GPU on Linux or WSL2, including RTX 50-series (see requirements/cuda13.txt)
+cuda13 = [
+  "jax[cuda13]>=0.12.1",
+]
 benchmarks = [
   "meson",
   "ninja",
@@ -63,7 +71,7 @@ include = ["carbox"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py39"
+target-version = "py311"
 # Only lint the installable package and its tests. benchmarks/, examples/,
 # notebooks/, and sensitivity_analysis/ are auxiliary scripts with their own
 # looser conventions (exploratory imports, `import *`, ...) and haven't had

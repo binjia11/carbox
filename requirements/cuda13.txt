@@ -1,0 +1,7 @@
+# NVIDIA GPU, including RTX 50-series (Blackwell, compute capability 12.0).
+# Linux x86_64 or WSL2 only: JAX publishes no CUDA wheels for Windows or macOS.
+# Needs an NVIDIA driver from the 580 branch or newer. The CUDA 13 toolkit comes
+# from pip wheels, so no system CUDA install is needed.
+#   pip install -r requirements/cuda13.txt && pip install -e .[dev]
+-r jax-stack.txt
+jax[cuda13]==0.12.1

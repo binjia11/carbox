@@ -18,7 +18,7 @@ jobs:
       - run: ruff check .
 
   test:
-    name: Pytest
+    name: Pytest (latest resolvable deps)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,3 +27,17 @@ jobs:
           python-version: "3.11"
       - run: pip install -e .[dev]
       - run: pytest
+
+  test-pinned:
+    # Same JAX stack as the GPU environment (requirements/cuda13.txt), on CPU.
+    name: Pytest (pinned JAX stack)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements/jax-stack.txt
+      - run: pip install -e .[dev]
+      - run: pytest
+      - run: python scripts/check_gpu.py --batch 8

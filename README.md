@@ -18,6 +18,45 @@ pip install .
 This installs the Python package `carbox` together with a small command-line entry
 point `carbox-sim`.
 
+### Pinned environments (CPU and NVIDIA GPU)
+
+Exact, tested versions of the JAX stack live in `requirements/`. Install one of
+them first, then Carbox itself:
+
+| Machine | Command |
+|---|---|
+| NVIDIA GPU on Linux or WSL2, including RTX 50-series | `pip install -r requirements/cuda13.txt` |
+| Linux CPU (same versions as CI) | `pip install -r requirements/jax-stack.txt` |
+| Intel Mac, CPU only | `pip install -r requirements/mac-intel-cpu.txt` |
+
+followed by `pip install -e .[dev]`.
+
+For the GPU environment:
+
+- Use Python 3.12 or newer, on Linux x86_64 or WSL2. JAX publishes no CUDA
+  wheels for native Windows or macOS.
+- Install an NVIDIA driver from the 580 branch or newer. On WSL2, install it on
+  the Windows side only, never inside Linux. The CUDA 13 toolkit itself comes
+  from pip, so no system CUDA install is needed.
+- JAX 0.12.1 is the minimum for Blackwell cards (RTX 50-series, compute
+  capability 12.0). It fixes wrong float64 results on these GPUs and
+  out-of-memory failures under WSL.
+
+Then check the setup:
+
+```bash
+python scripts/check_gpu.py
+```
+
+It lists the devices JAX sees, solves a small network on both GPU and CPU,
+checks that they agree, and times a batch of rate Monte Carlo models.
+
+Carbox runs in float64. GeForce cards run float64 at a small fraction of their
+float32 speed, so the GPU pays off on large batches of models (grids, rate
+Monte Carlo), not on single runs.
+
+### Optional extras
+
 To install the additional tools needed to reproduce the UCLCHEM / Fortran
 benchmarks, use the `benchmarks` extra:
 

@@ -1,0 +1,10 @@
+# Intel Mac (macOS x86_64), CPU only, for development and tests.
+# jaxlib 0.4.38 is the last release with Intel-Mac wheels; newer JAX cannot be
+# installed here. Verified with Python 3.12: all tests pass.
+#   pip install -r requirements/mac-intel-cpu.txt && pip install -e .[dev]
+jax==0.4.38
+jaxlib==0.4.38
+equinox==0.13.8
+diffrax==0.7.2
+lineax==0.0.8
+optimistix==0.1.0
