@@ -1,0 +1,12 @@
+# Exact JAX stack for Linux, CPU or NVIDIA GPU. Needs Python >= 3.12.
+# CI installs this file, so the GPU environment and CI run the same versions.
+#   pip install -r requirements/jax-stack.txt && pip install -e .[dev]
+# JAX 0.12.1 is the minimum for Blackwell GPUs (RTX 50-series): it fixes wrong
+# float64 scatter results on sm_90+ with CUDA 13.4+ and large-allocation
+# out-of-memory failures under WSL.
+jax==0.12.1
+jaxlib==0.12.1
+equinox==0.13.8
+diffrax==0.7.2
+lineax==0.1.1
+optimistix==0.1.0

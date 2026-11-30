@@ -10,9 +10,13 @@ level of detail you need to make a change with confidence. For how to
 ## Development setup
 
 ```bash
+pip install -r requirements/jax-stack.txt   # or cuda13.txt / mac-intel-cpu.txt
 pip install -e .[dev]
 pre-commit install
 ```
+
+The README's "Pinned environments" section says which requirements file fits
+which machine.
 
 This installs `pytest` and `ruff` alongside the package itself in editable
 mode. Run the linter from the repository root:
@@ -52,17 +56,24 @@ on every push to `main` that touches `docs/`, `mkdocs.yml`, or `carbox/`
 
 ## Known issues
 
-**JAX version sensitivity.** Newer JAX (0.4.30+) has triggered a
-`TracerBoolConversionError` in this codebase. If you hit that, the
-previously-working pin is:
+**JAX versions.** Older notes reported a `TracerBoolConversionError` with
+JAX 0.4.30 and newer. It no longer reproduces: on 2026-11-30 the full test
+suite and the `gas_phase_only` and `gas_phase_only_cse` benchmarks ran cleanly
+on JAX 0.4.38 with Diffrax 0.7.2, Equinox 0.13.8, NumPy 2.5 and pandas 3.1. The
+tested version sets are pinned in `requirements/`:
 
-```
-jax[cpu]==0.4.26
-jaxlib==0.4.26
-equinox==0.11.4
-lineax==0.0.4
-diffrax==0.5.0
-```
+- `jax-stack.txt`: JAX 0.12.1, Linux CPU. CI runs this.
+- `cuda13.txt`: the same versions plus the CUDA 13 plugin, for NVIDIA GPUs.
+- `mac-intel-cpu.txt`: JAX 0.4.38, the last release with Intel-Mac wheels.
+
+If you change one of these pins, run `python scripts/check_gpu.py` on a GPU
+machine before committing.
+
+**Repeated solves recompile.** `solver.solve_network` builds a new
+`eqx.filter_jit` function on every call, so each call compiles again. On an
+Intel Mac this is about 6.5 s of an 8 s solve of the 34-species test network.
+Until this is fixed, wrap repeated solves in your own `jax.jit` (see
+`scripts/check_gpu.py`).
 
 ## Architecture
 

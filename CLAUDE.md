@@ -8,22 +8,22 @@ Carbox is a JAX-accelerated astrochemical kinetic reaction network simulator (JA
 
 ## Commands
 
-Use `.conda/bin/python` for all scripts/tests in this repo (project-local conda env).
+Use the project-local virtualenv `.venv/bin/python` for all scripts and tests. Build it from the matching file in `requirements/`: `mac-intel-cpu.txt` on the Intel Mac, `cuda13.txt` on the RTX 5070 Linux/WSL2 desktop.
 
 ```bash
 # Install (editable, with dev extras: pytest, pre-commit, ruff)
-.conda/bin/pip install -e .[dev]
+.venv/bin/pip install -e .[dev]
 pre-commit install
 
 # Run the full test suite (config lives in pytest.ini: testpaths=tests, verbose, strict-markers)
-.conda/bin/python -m pytest
+.venv/bin/python -m pytest
 
 # Run a single test file / test
-.conda/bin/python -m pytest tests/test_conservation.py
-.conda/bin/python -m pytest tests/test_reaction_id.py -k umist
+.venv/bin/python -m pytest tests/test_conservation.py
+.venv/bin/python -m pytest tests/test_reaction_id.py -k umist
 
 # CLI entry point (installed as `carbox-sim`, or run as a module)
-.conda/bin/python -m carbox.main --input data/network.csv --format umist
+.venv/bin/python -m carbox.main --input data/network.csv --format umist
 carbox-sim --input data/network.csv --config my_config.yaml
 
 # Reproduce paper benchmark figures
@@ -33,7 +33,7 @@ cd sensitivity_analysis && ./run_cr_sensitivity.sh
 
 There is no configured lint/format command beyond `ruff` being a dev dependency (no `ruff.toml`/`[tool.ruff]` section exists yet — don't assume `ruff check` is wired into CI).
 
-**Known JAX version sensitivity** (see CONTRIBUTING.md's "Known issues" section for detail): newer JAX (0.4.30+) has triggered `TracerBoolConversionError` in this codebase. If you hit that, the previously-working pin is `jax[cpu]==0.4.26`, `jaxlib==0.4.26`, `equinox==0.11.4`, `lineax==0.0.4`, `diffrax==0.5.0`.
+**JAX versions**: tested pins are in `requirements/`. CI runs JAX 0.12.1, the GPU desktop runs JAX 0.12.1 with CUDA 13, and the Intel Mac is capped at JAX 0.4.38. `python scripts/check_gpu.py` checks a GPU install. The old `TracerBoolConversionError` note for JAX 0.4.30+ no longer reproduces.
 
 ## Architecture
 
