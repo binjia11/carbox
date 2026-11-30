@@ -69,11 +69,14 @@ tested version sets are pinned in `requirements/`:
 If you change one of these pins, run `python scripts/check_gpu.py` on a GPU
 machine before committing.
 
-**Repeated solves recompile.** `solver.solve_network` builds a new
-`eqx.filter_jit` function on every call, so each call compiles again. On an
-Intel Mac this is about 6.5 s of an 8 s solve of the 34-species test network.
-Until this is fixed, wrap repeated solves in your own `jax.jit` (see
-`scripts/check_gpu.py`).
+**Compile once, then sweep.** `solver.solve_network` compiles the solver
+once per network, solver choice, tolerances, `max_steps` and snapshot count.
+Later calls with new physical conditions (density, temperature, CR rate, FUV
+field, any float field of the physics model), initial abundances or rate
+modifiers reuse the compiled code. Changing a static setting recompiles.
+`tests/test_solver_cache.py` guards this. Keep physical parameters as floats
+or JAX arrays (they are traced), and don't branch in Python on their values
+inside `get_conditions`.
 
 ## Architecture
 

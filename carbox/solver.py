@@ -50,6 +50,73 @@ def get_solver(config: SimulationConfig):
     raise ValueError(f"Unknown solver: {s_name}")
 
 
+def _as_traced(tree):
+    """Turn Python float/int leaves (not bools) into float64 JAX arrays.
+
+    `eqx.filter_jit` treats Python scalars as static: each new value would
+    trigger a recompile. Physical parameters (density, temperature, rates)
+    are converted so a grid over them reuses one compiled solver. Static
+    fields of an `eqx.Module` are part of the tree structure and are left
+    alone.
+    """
+
+    def _convert(x):
+        if isinstance(x, (float, int)) and not isinstance(x, bool):
+            return jnp.asarray(x, dtype=float)
+        return x
+
+    return jax.tree_util.tree_map(_convert, tree)
+
+
+def _ode_rhs(t, y, args):
+    """dy/dt for the fractional-abundance ODE; shared by solve and analysis."""
+    jnetwork, physics, cr_rate, fuv_field = args
+    # Get dynamic physical conditions from the physics model
+    n, T, av, r = physics.get_conditions(t)
+
+    # For thermal-balance networks (see thermo.py's ThermoRate), T is
+    # integrated alongside abundances instead of prescribed by the
+    # physics model. `integrates_temperature` is a static Python bool,
+    # so this branch costs nothing when False (the default).
+    if getattr(physics, "integrates_temperature", False):
+        T = y[jnetwork.idx.TGAS]
+
+    # Chemical source/sink term
+    dy_chem = jnetwork(t, y, T, n, cr_rate, fuv_field, av)
+
+    # Non-chemical term (e.g. expansion dilution; zero for static clouds)
+    return dy_chem + physics.dilution(t, y)
+
+
+def _rhs_args(jnetwork, config):
+    return (
+        jnetwork,
+        _as_traced(config.physics_model),
+        jnp.asarray(config.cr_rate, dtype=float),
+        jnp.asarray(config.fuv_field, dtype=float),
+    )
+
+
+# Defined once at module level so its compilation cache persists across
+# calls. Arrays (abundances, network, physical parameters) are traced; the
+# solver object, tolerances and max_steps are static, so changing those
+# recompiles while sweeping physical conditions or rate modifiers does not.
+@eqx.filter_jit
+def _diffeqsolve(solver, y0, args, t0, t1, saveat_ts, atol, rtol, max_steps):
+    return dx.diffeqsolve(
+        dx.ODETerm(_ode_rhs),
+        solver,
+        t0=t0,
+        t1=t1,
+        dt0=1e-4,  # Explicit small initial step to avoid estimator overhead
+        y0=y0,
+        stepsize_controller=dx.PIDController(atol=atol, rtol=rtol),
+        saveat=dx.SaveAt(ts=saveat_ts),
+        args=args,
+        max_steps=max_steps,
+    )
+
+
 def solve_network(
     jnetwork: JNetwork,
     y0: jnp.ndarray,
@@ -80,13 +147,11 @@ def solve_network(
     -----
     - Uses logarithmic time sampling for astrophysical timescales
     - Physical parameters passed as args to ODE function
-    - JIT compiled for performance (first call compiles)
+    - Compiled once per network structure, solver choice, tolerances,
+      max_steps and snapshot count. Later calls with new physical
+      conditions, rate modifiers or initial abundances reuse it.
     - Stiff solver (Kvaerno5) recommended for chemistry
     """
-    # Physics model is always present (SimulationConfig builds a
-    # StaticCloudPhysics from the legacy scalar fields if none is given)
-    physics = config.physics_model
-
     # Rate modifiers (a*rate + b) are baked into the network so every
     # downstream consumer of `jnetwork` (derivatives, rates) stays consistent
     # with what was actually integrated, without recompiling the network.
@@ -94,58 +159,19 @@ def solve_network(
         rate_modifier_a, rate_modifier_b = rate_modifiers
         jnetwork = jnetwork.with_rate_modifiers(rate_modifier_a, rate_modifier_b)
 
-    # Define ODE term
-    def _ode_func(t, y, args):
-        physics = args
-        # Get dynamic physical conditions from the physics model
-        n, T, av, r = physics.get_conditions(t)
-
-        # For thermal-balance networks (see thermo.py's ThermoRate), T is
-        # integrated alongside abundances instead of prescribed by the
-        # physics model. `integrates_temperature` is a static Python bool,
-        # so this branch costs nothing when False (the default).
-        if getattr(physics, "integrates_temperature", False):
-            T = y[jnetwork.idx.TGAS]
-
-        # Chemical source/sink term (jnetwork captured from closure)
-        dy_chem = jnetwork(t, y, T, n, config.cr_rate, config.fuv_field, av)
-
-        # Non-chemical term (e.g. expansion dilution; zero for static clouds)
-        return dy_chem + physics.dilution(t, y)
-
-    ode_term = dx.ODETerm(_ode_func)
-
-    # Get time grid
     t_snapshots_sec = get_time_grid(config)
-    t_start_sec = t_snapshots_sec[0]
-    t_end_sec = t_snapshots_sec[-1]
 
-    # Get solver
-    solver = get_solver(config)
-
-    # Solve (JIT compiled for performance)
-    @eqx.filter_jit
-    def _solve(t0, t1, y0, args, saveat_ts):
-        # my_kvaerno = dx.Kvaerno5(root_finder=root_finder)
-        return dx.diffeqsolve(
-            ode_term,
-            solver,
-            t0=t0,
-            t1=t1,
-            dt0=1e-4,  # Explicit small initial step to avoid estimator overhead
-            y0=y0,
-            stepsize_controller=dx.PIDController(
-                atol=config.atol,
-                rtol=config.rtol,
-            ),
-            saveat=dx.SaveAt(ts=saveat_ts),
-            args=args,
-            max_steps=config.max_steps,
-        )
-    
-    solution = _solve(t_start_sec, t_end_sec, y0, physics, t_snapshots_sec)
-
-    return solution
+    return _diffeqsolve(
+        get_solver(config),
+        y0,
+        _rhs_args(jnetwork, config),
+        t_snapshots_sec[0],
+        t_snapshots_sec[-1],
+        t_snapshots_sec,
+        config.atol,
+        config.rtol,
+        config.max_steps,
+    )
 
 
 
@@ -215,28 +241,7 @@ def compute_derivatives(
     Useful for analyzing formation/destruction rates.
     Evaluated at actual solution points (not interpolated).
     """
-    physics = config.physics_model
-
-    def _compute_single(t, y):
-        # Get dynamic physical conditions from the physics model
-        n, T, av, r = physics.get_conditions(t)
-
-        # See solve_network's _ode_func for why this branch is free when
-        # integrates_temperature is False (the default).
-        if getattr(physics, "integrates_temperature", False):
-            T = y[jnetwork.idx.TGAS]
-
-        # Chemical source/sink term (jnetwork's rate modifiers, if any, apply
-        # automatically since they're baked into the network itself)
-        dy_chem = jnetwork(t, y, T, n, config.cr_rate, config.fuv_field, av)
-        return dy_chem + physics.dilution(t, y)
-
-    # Vectorize over time and state
-    @eqx.filter_jit
-    def _compute_batch(ts, ys):
-        return jax.vmap(_compute_single)(ts, ys)
-
-    return _compute_batch(solution.ts, solution.ys)
+    return _derivatives_batch(solution.ts, solution.ys, _rhs_args(jnetwork, config))
 
 
 def compute_reaction_rates(
@@ -270,20 +275,24 @@ def compute_reaction_rates(
         multiplied by reactant abundances.
         Units depend on reaction type (typically cm^3/s for bimolecular).
     """
-    physics = config.physics_model
+    return _rates_batch(solution.ts, solution.ys, _rhs_args(jnetwork, config), use_rate_modifiers)
 
-    def _compute_single(t, y):
+
+@eqx.filter_jit
+def _derivatives_batch(ts, ys, args):
+    return jax.vmap(lambda t, y: _ode_rhs(t, y, args))(ts, ys)
+
+
+@eqx.filter_jit
+def _rates_batch(ts, ys, args, use_rate_modifiers):
+    jnetwork, physics, cr_rate, fuv_field = args
+
+    def _single(t, y):
         n, T, av, r = physics.get_conditions(t)
         if getattr(physics, "integrates_temperature", False):
             T = y[jnetwork.idx.TGAS]
         # Convert fractional abundances to number densities before passing to get_rates
-        abundances_num_density = y * n
-        rates = jnetwork.get_rates(T, config.cr_rate, config.fuv_field, av, abundances_num_density)
+        rates = jnetwork.get_rates(T, cr_rate, fuv_field, av, y * n)
         return jnetwork.modify_rates(rates) if use_rate_modifiers else rates
 
-    # Vectorize over time and state
-    @eqx.filter_jit
-    def _compute_batch(ts, ys):
-        return jax.vmap(_compute_single)(ts, ys)
-
-    return _compute_batch(solution.ts, solution.ys)
+    return jax.vmap(_single)(ts, ys)

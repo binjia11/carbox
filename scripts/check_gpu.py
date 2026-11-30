@@ -71,9 +71,9 @@ def timed(fn):
 
 
 def final_abundances(jnetwork, y0, config, device):
-    # The outer jit caches the compiled solver; solve_network on its own
-    # recompiles on every call.
-    run = jax.jit(lambda y: solve_network(jnetwork, y, config).ys[-1])
+    def run(y):
+        return solve_network(jnetwork, y, config).ys[-1]
+
     y0 = jax.device_put(y0, device)
     with jax.default_device(device):
         _, t_first = timed(lambda: run(y0))  # includes compilation
